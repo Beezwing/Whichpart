@@ -27,11 +27,14 @@ const hmac = (key: Buffer | string, data: string) =>
 export class StorageService {
   private readonly logger = new Logger(StorageService.name);
 
-  private readonly accountId = process.env.CLOUDFLARE_R2_ACCOUNT_ID;
-  private readonly accessKeyId = process.env.CLOUDFLARE_R2_ACCESS_KEY_ID;
+  // Trimmed: a stray newline or space pasted into a Railway variable is
+  // an invalid HTTP header value and would otherwise fail every upload.
+  private readonly accountId = process.env.CLOUDFLARE_R2_ACCOUNT_ID?.trim();
+  private readonly accessKeyId =
+    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID?.trim();
   private readonly secretAccessKey =
-    process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY;
-  private readonly bucket = process.env.CLOUDFLARE_R2_BUCKET;
+    process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY?.trim();
+  private readonly bucket = process.env.CLOUDFLARE_R2_BUCKET?.trim();
 
   constructor() {
     this.logger.log(
