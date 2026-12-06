@@ -82,10 +82,16 @@ export class HandyPayWebhookController {
       return { received: true };
     }
 
-    const status = await this.handyPay.getSession(
-      this.crypto.decrypt(account.encryptedApiKey),
-      sessionId,
-    );
+    // The event can reach us a moment before HandyPay's own lookup shows the
+    // session as paid, so look a few times (HandyPay wants a reply within
+    // ~10s) before settling for "not paid yet" -- the order page also
+    // re-checks when the customer returns.
+    const apiKey = this.crypto.decrypt(account.encryptedApiKey);
+    let status = await this.handyPay.getSession(apiKey, sessionId);
+    for (let i = 0; i < 3 && status && !status.paid && !status.failed; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      status = await this.handyPay.getSession(apiKey, sessionId);
+    }
     this.logger.log(
       `HandyPay session ${sessionId}: paid=${String(status?.paid)} failed=${String(status?.failed)} amount=${String(status?.amountMinor)} ${String(status?.currency)}; order ${payment.order.orderNumber} is ${payment.order.status}`,
     );
