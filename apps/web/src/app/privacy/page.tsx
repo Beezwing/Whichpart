@@ -33,7 +33,7 @@ export default function PrivacyPage() {
         <h2>2. What we don&apos;t collect</h2>
         <p>
           We never see or store your card number or payment credentials. When you pay a supplier, that goes directly
-          through the supplier&apos;s own connected payment provider (LuniPay, Fygaro, or DimePay) — {brand.shortName}{" "}
+          through the supplier&apos;s own connected payment provider (currently HandyPay) — {brand.shortName}{" "}
           isn&apos;t in that data path.
         </p>
       </section>

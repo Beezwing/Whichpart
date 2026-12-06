@@ -40,7 +40,7 @@ export default function SellerAgreementPage() {
       <section>
         <h2>3. Payment goes directly to you</h2>
         <p>
-          You connect your own LuniPay, Fygaro, or DimePay account. Customer payments go there directly —{" "}
+          You connect your own HandyPay account. Customer payments go there directly —{" "}
           {brand.shortName} never holds, custodies, or takes a cut of your sale proceeds. That also means you&apos;re
           responsible for your own payment provider&apos;s fees, settlement times, and any tax obligations (GCT or
           otherwise) on your sales — none of that runs through us.

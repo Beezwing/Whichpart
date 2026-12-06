@@ -18,6 +18,10 @@ export interface CreateHandyPaySessionInput {
   currency: string;
   customerEmail: string;
   description: string;
+  /** Where HandyPay sends the customer afterwards; defaults to the order page. */
+  returnUrl?: string;
+  /** Extra metadata; order_id / order_number are always set. */
+  metadata?: Record<string, string>;
 }
 
 export interface HandyPaySessionStatus {
@@ -120,7 +124,8 @@ export class HandyPayService {
   ): Promise<{ url: string; sessionId: string } | null> {
     const amount = Math.round(input.total * 100);
     if (!Number.isSafeInteger(amount) || amount <= 0) return null;
-    const returnUrl = `${this.webAppOrigin}/orders/${input.orderId}`;
+    const returnUrl =
+      input.returnUrl ?? `${this.webAppOrigin}/orders/${input.orderId}`;
     try {
       const res = await fetch(`${HANDYPAY_API}/payment-sessions`, {
         method: 'POST',
@@ -140,6 +145,7 @@ export class HandyPayService {
           // The customer pays exactly the order total shown at checkout.
           pass_fees_to_customer: false,
           metadata: {
+            ...input.metadata,
             order_id: input.orderId,
             order_number: input.orderNumber,
           },

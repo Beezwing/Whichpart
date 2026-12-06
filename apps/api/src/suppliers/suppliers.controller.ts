@@ -192,4 +192,10 @@ export class SuppliersController {
   getInvoices(@CurrentUser() user: AuthenticatedUser) {
     return this.suppliersService.getInvoices(user.id);
   }
+
+  @Post('me/invoices/:id/pay')
+  @Auth()
+  payInvoice(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.suppliersService.payInvoice(user.id, id);
+  }
 }

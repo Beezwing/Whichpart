@@ -17,6 +17,11 @@ const PROVIDER_LABELS: Record<Provider, string> = {
   HANDYPAY: "HandyPay",
 };
 
+// Only these are offered to suppliers for now. The others still work in the
+// API (and an account already connected keeps working) -- add one back here
+// to offer it again.
+const VISIBLE_PROVIDERS: Provider[] = ["HANDYPAY"];
+
 interface PaymentAccount {
   provider: Provider;
   status: string;
@@ -33,7 +38,7 @@ export default function PaymentPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
-    provider: "LUNIPAY" as Provider,
+    provider: VISIBLE_PROVIDERS[0],
     publicIdentifier: "",
     apiKey: "",
     apiSecret: "",
@@ -56,7 +61,12 @@ export default function PaymentPage() {
       const res = await api.get<PaymentAccount | null>("/suppliers/me/payment-account");
       setAccount(res);
       if (res)
-        setForm({ provider: res.provider, publicIdentifier: res.publicIdentifier, apiKey: "", apiSecret: "" });
+        setForm({
+          provider: VISIBLE_PROVIDERS.includes(res.provider) ? res.provider : VISIBLE_PROVIDERS[0],
+          publicIdentifier: VISIBLE_PROVIDERS.includes(res.provider) ? res.publicIdentifier : "",
+          apiKey: "",
+          apiSecret: "",
+        });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't load your payment settings.");
     } finally {
@@ -109,10 +119,9 @@ export default function PaymentPage() {
       <SupplierTabs />
 
       <Alert variant="info">
-        Customer payments go straight to <strong>your own</strong> HandyPay, DimePay, LuniPay, or Fygaro account — the
-        marketplace never holds or touches your sale proceeds. Enter the same account you use to accept payments
-        today. For HandyPay and DimePay, we check your credentials against their real API before saving, and customers
-        pay on a hosted checkout page — LuniPay and Fygaro aren&apos;t verified yet.
+        Customer payments go straight to <strong>your own</strong> HandyPay account — the marketplace never holds or
+        touches your sale proceeds. We check your API key with HandyPay before saving, and customers pay on
+        HandyPay&apos;s hosted checkout page.
       </Alert>
 
       {error && (
@@ -144,19 +153,21 @@ export default function PaymentPage() {
       <Card className="mt-6">
         <h2 className="mb-4 text-lg font-medium">{account ? "Update connection" : "Connect a provider"}</h2>
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
+          {VISIBLE_PROVIDERS.length > 1 && (
           <Field label="Provider">
             <select
               value={form.provider}
               onChange={(e) => setForm({ ...form, provider: e.target.value as Provider })}
               className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
             >
-              {(Object.keys(PROVIDER_LABELS) as Provider[]).map((p) => (
+              {VISIBLE_PROVIDERS.map((p) => (
                 <option key={p} value={p}>
                   {PROVIDER_LABELS[p]}
                 </option>
               ))}
             </select>
           </Field>
+          )}
           <Field
             label={isDimePay || isHandyPay ? "Account label (e.g. your business email)" : "Public payment identifier (e.g. your payment link ID)"}
             error={fieldErrors.publicIdentifier}

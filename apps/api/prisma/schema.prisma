@@ -339,6 +339,9 @@ model SupplierInvoice {
   status           String    @default("PENDING") // PENDING | PAID | WAIVED
   paidAt           DateTime?
   notes            String?
+  // HandyPay checkout session the supplier started to pay this statement
+  // (the marketplace's own HandyPay account, not a supplier's).
+  providerReference String?
   createdAt        DateTime  @default(now())
 
   @@unique([supplierId, periodStart])

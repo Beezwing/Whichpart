@@ -1,0 +1,131 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { HandyPayService } from './handypay.service';
+
+/**
+ * Supplier statements (monthly service fee + commission) are collected into
+ * the MARKETPLACE's own HandyPay account -- unlike customer sales, which go
+ * to each supplier's own account. Configured with two variables:
+ *   PLATFORM_HANDYPAY_API_KEY          hp_live_... key for our account
+ *   PLATFORM_HANDYPAY_WEBHOOK_SECRET   signing secret of the endpoint
+ *                                      /api/webhooks/handypay-billing
+ */
+@Injectable()
+export class PlatformBillingService {
+  private readonly logger = new Logger(PlatformBillingService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly handyPay: HandyPayService,
+  ) {}
+
+  get apiKey(): string | undefined {
+    return process.env.PLATFORM_HANDYPAY_API_KEY?.trim() || undefined;
+  }
+
+  get webhookSecret(): string | undefined {
+    return process.env.PLATFORM_HANDYPAY_WEBHOOK_SECRET?.trim() || undefined;
+  }
+
+  /**
+   * Marks the statement paid if HandyPay says its session was, for exactly
+   * the amount due in JMD. Safe to call repeatedly (webhook, supplier
+   * returning to the site, the statements list).
+   */
+  async settleIfPaid(invoiceId: string): Promise<boolean> {
+    const key = this.apiKey;
+    if (!key) return false;
+    const invoice = await this.prisma.supplierInvoice.findUnique({
+      where: { id: invoiceId },
+    });
+    if (!invoice || invoice.status !== 'PENDING' || !invoice.providerReference)
+      return false;
+    const session = await this.handyPay.getSession(
+      key,
+      invoice.providerReference,
+    );
+    if (!session?.paid) return false;
+    const expected = Math.round(Number(invoice.totalDue) * 100);
+    if (
+      invoice.currency !== 'JMD' ||
+      (session.amountMinor !== null && session.amountMinor !== expected) ||
+      (session.currency !== null && session.currency !== 'JMD')
+    ) {
+      this.logger.warn(
+        `HandyPay session for statement ${invoice.id} paid but amount/currency mismatch: ${session.amountMinor} ${session.currency}, expected ${expected} JMD`,
+      );
+      return false;
+    }
+    const res = await this.prisma.supplierInvoice.updateMany({
+      where: { id: invoice.id, status: 'PENDING' },
+      data: { status: 'PAID', paidAt: new Date() },
+    });
+    if (res.count) {
+      this.logger.log(`Statement ${invoice.id} confirmed PAID via HandyPay.`);
+    }
+    return res.count > 0;
+  }
+
+  /** The hosted payment page for one of this supplier's pending statements. */
+  async startPayment(
+    supplier: { id: string; email: string; tradingName: string },
+    invoiceId: string,
+  ): Promise<{ url: string }> {
+    const key = this.apiKey;
+    if (!key) {
+      throw new BadRequestException(
+        "Online payment of statements isn't available yet.",
+      );
+    }
+    const invoice = await this.prisma.supplierInvoice.findFirst({
+      where: { id: invoiceId, supplierId: supplier.id },
+    });
+    if (!invoice) throw new BadRequestException('Statement not found.');
+    if (invoice.status !== 'PENDING') {
+      throw new BadRequestException('This statement has already been settled.');
+    }
+    if (invoice.currency !== 'JMD') {
+      throw new BadRequestException(
+        "This statement can't be paid online. Please contact support.",
+      );
+    }
+
+    // Reuse a session that is still open (or notice it was already paid).
+    if (invoice.providerReference) {
+      if (await this.settleIfPaid(invoice.id)) {
+        throw new BadRequestException('This statement has just been paid.');
+      }
+      const existing = await this.handyPay
+        .getSession(key, invoice.providerReference)
+        .catch(() => null);
+      if (existing?.url && !existing.failed) return { url: existing.url };
+    }
+
+    const month = invoice.periodStart.toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    const web = process.env.WEB_APP_ORIGIN ?? 'http://localhost:3000';
+    const session = await this.handyPay.createCheckout(key, {
+      orderId: invoice.id,
+      orderNumber: `STATEMENT-${invoice.id.slice(0, 8)}`,
+      total: Number(invoice.totalDue),
+      currency: 'JMD',
+      customerEmail: supplier.email,
+      description: `Which Part? statement for ${month} - ${supplier.tradingName}`,
+      returnUrl: `${web}/supplier/subscription`,
+      metadata: { invoice_id: invoice.id, supplier_id: supplier.id },
+    });
+    if (!session) {
+      throw new BadRequestException(
+        "Couldn't start the payment. Please try again in a moment.",
+      );
+    }
+    await this.prisma.supplierInvoice.update({
+      where: { id: invoice.id },
+      data: { providerReference: session.sessionId },
+    });
+    return { url: session.url };
+  }
+}

@@ -59,6 +59,7 @@ export default function SubscriptionPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [payingId, setPayingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -96,6 +97,19 @@ export default function SubscriptionPage() {
       setError(err instanceof ApiError ? err.message : "Couldn't switch plans.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function payInvoice(id: string) {
+    setPayingId(id);
+    setError(null);
+    try {
+      const { url } = await api.post<{ url: string }>(`/suppliers/me/invoices/${id}/pay`, {});
+      window.location.href = url;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't start the payment.");
+      setPayingId(null);
+      await load();
     }
   }
 
@@ -153,8 +167,8 @@ export default function SubscriptionPage() {
       <h2 className="mb-3 text-lg font-medium">Available plans</h2>
       <p className="mb-4 text-xs text-[var(--muted)]">
         Pay monthly, or the year upfront on the Annual plan — either way, a {(Number(plans[0]?.commissionRate ?? 0) * 100).toFixed(1)}%
-        commission applies per sale. Billing is collected by invoice at the end of each month (see your statements
-        below) — nothing is charged to a card automatically.
+        commission applies per sale. Billing is by statement at the end of each month (see below) — you pay each one online with
+        HandyPay, and nothing is charged automatically.
       </p>
       <div className="grid grid-cols-2 gap-4">
         {plans.map((plan) => {
@@ -211,6 +225,13 @@ export default function SubscriptionPage() {
                   </dd>
                 </div>
               </dl>
+              {inv.status === "PENDING" && (
+                <div className="mt-3">
+                  <Button disabled={payingId === inv.id} onClick={() => void payInvoice(inv.id)}>
+                    {payingId === inv.id ? "Opening HandyPay…" : "Pay now"}
+                  </Button>
+                </div>
+              )}
             </Card>
           ))}
         </div>

@@ -41,7 +41,7 @@ export default function TermsPage() {
         <h2>4. Payment</h2>
         <p>
           When you pay for an order, that payment goes directly to the supplier&apos;s own connected payment
-          provider (currently LuniPay, Fygaro, or DimePay) — {brand.shortName} does not hold, custody, or take a cut
+          provider (currently HandyPay) — {brand.shortName} does not hold, custody, or take a cut
           of your payment at checkout. Because of that, payment disputes (a charge that looks wrong, a refund
           request) are between you and the supplier in the first instance; we&apos;ll help facilitate contact but we
           don&apos;t control or reverse a charge made through a supplier&apos;s own payment account.

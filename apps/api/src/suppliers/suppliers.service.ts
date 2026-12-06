@@ -20,6 +20,7 @@ import { CryptoService } from '../common/crypto.service';
 import { StorageService } from '../storage/storage.service';
 import { DimePayService } from '../payments/dimepay.service';
 import { HandyPayService } from '../payments/handypay.service';
+import { PlatformBillingService } from '../payments/platform-billing.service';
 import type { AuthenticatedUser } from '../common/current-user.decorator';
 
 const SUBMITTABLE_STATUSES: string[] = [
@@ -36,6 +37,7 @@ export class SuppliersService {
     private readonly crypto: CryptoService,
     private readonly dimePay: DimePayService,
     private readonly handyPay: HandyPayService,
+    private readonly platformBilling: PlatformBillingService,
   ) {}
 
   private async requireOwnSupplier(userId: string) {
@@ -448,9 +450,34 @@ export class SuppliersService {
 
   async getInvoices(userId: string) {
     const supplierId = await this.requireSupplierId(userId);
+    // A supplier who has just come back from HandyPay may beat the webhook:
+    // settle any statement whose checkout was started before listing.
+    const started = await this.prisma.supplierInvoice.findMany({
+      where: {
+        supplierId,
+        status: 'PENDING',
+        providerReference: { not: null },
+      },
+      select: { id: true },
+    });
+    for (const inv of started) {
+      await this.platformBilling.settleIfPaid(inv.id).catch(() => false);
+    }
     return this.prisma.supplierInvoice.findMany({
       where: { supplierId },
       orderBy: { periodStart: 'desc' },
     });
+  }
+
+  async payInvoice(userId: string, invoiceId: string) {
+    const supplier = await this.requireOwnSupplier(userId);
+    return this.platformBilling.startPayment(
+      {
+        id: supplier.id,
+        email: supplier.email,
+        tradingName: supplier.tradingName,
+      },
+      invoiceId,
+    );
   }
 }

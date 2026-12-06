@@ -124,8 +124,8 @@ export default function SupplierOrderDetailPage() {
           <Alert variant="info">
             Awaiting the customer&apos;s payment. Reserved until{" "}
             {order.paymentExpiresAt ? new Date(order.paymentExpiresAt).toLocaleTimeString() : "shortly"} — automated
-            payment collection isn&apos;t connected yet. Once you&apos;ve confirmed payment directly (LuniPay, Fygaro,
-            or DimePay), mark it Paid below.
+            payment collection isn&apos;t connected yet. Once you&apos;ve confirmed payment directly (for example, in
+            your HandyPay dashboard), mark it Paid below.
           </Alert>
         </div>
       )}
