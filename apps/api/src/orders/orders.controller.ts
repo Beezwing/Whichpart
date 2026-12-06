@@ -26,6 +26,11 @@ export class CustomerOrdersController {
     return this.orders.getForCustomer(user.id, id);
   }
 
+  @Get(':id/payment-link')
+  paymentLink(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.orders.paymentLinkForCustomer(user.id, id);
+  }
+
   @Post(':id/cancel')
   cancel(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.orders.cancelForCustomer(user.id, id);

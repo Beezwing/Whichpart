@@ -9,6 +9,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../common/audit-log.service';
 import { CommissionService } from '../common/commission.service';
 import { EmailService } from '../email/email.service';
+import { CryptoService } from '../common/crypto.service';
+import { HandyPayService } from '../payments/handypay.service';
 
 const ORDER_INCLUDE = {
   items: true,
@@ -32,6 +34,8 @@ export class OrdersService {
     private readonly auditLog: AuditLogService,
     private readonly email: EmailService,
     private readonly commission: CommissionService,
+    private readonly crypto: CryptoService,
+    private readonly handyPay: HandyPayService,
   ) {}
 
   private async requireCustomerId(userId: string): Promise<string> {
@@ -71,6 +75,79 @@ export class OrdersService {
     });
     if (!order) throw new NotFoundException('Order not found.');
     return order;
+  }
+
+  /**
+   * The hosted payment page for an unpaid order, so a customer who left the
+   * checkout screen can still pay. Only HandyPay sessions can be re-opened
+   * (the session lives at HandyPay and is looked up with the supplier's
+   * key); anything else, or a session that has expired, yields no link.
+   */
+  async paymentLinkForCustomer(
+    userId: string,
+    orderId: string,
+  ): Promise<{ url: string | null; paid?: boolean }> {
+    const customerId = await this.requireCustomerId(userId);
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, customerId },
+      include: { payments: true },
+    });
+    if (!order) throw new NotFoundException('Order not found.');
+    if (order.status !== 'AWAITING_PAYMENT') return { url: null };
+    const payment = order.payments.find(
+      (p) =>
+        p.provider === 'HANDYPAY' &&
+        p.status === 'PENDING' &&
+        p.providerReference,
+    );
+    if (!payment?.providerReference) return { url: null };
+    const account = await this.prisma.supplierPaymentAccount.findFirst({
+      where: { supplierId: order.supplierId, provider: 'HANDYPAY' },
+    });
+    if (!account?.encryptedApiKey) return { url: null };
+    try {
+      const session = await this.handyPay.getSession(
+        this.crypto.decrypt(account.encryptedApiKey),
+        payment.providerReference,
+      );
+      if (!session) return { url: null };
+      if (session.paid) {
+        // Backstop for a missing/late webhook: the customer is back on the
+        // site and HandyPay says paid, so settle exactly as the webhook
+        // would -- same amount/currency guard, same commission snapshot.
+        const expected = Math.round(Number(order.total) * 100);
+        if (
+          session.amountMinor !== null &&
+          (session.amountMinor !== expected ||
+            (session.currency !== null && session.currency !== 'JMD'))
+        ) {
+          this.logger.warn(
+            `HandyPay session for ${order.orderNumber} paid but amount/currency mismatch: ${session.amountMinor} ${session.currency}, expected ${expected} JMD`,
+          );
+          return { url: null };
+        }
+        await this.prisma.order.updateMany({
+          where: { id: order.id, status: 'AWAITING_PAYMENT' },
+          data: { status: 'PAID', paymentStatus: 'PAID' },
+        });
+        await this.prisma.payment.update({
+          where: { id: payment.id },
+          data: { status: 'PAID' },
+        });
+        await this.commission.applyOnFirstPaid(order.id);
+        this.logger.log(
+          `Order ${order.orderNumber} confirmed PAID via HandyPay lookup.`,
+        );
+        return { url: null, paid: true };
+      }
+      if (session.failed) return { url: null };
+      return { url: session.url };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Could not reopen HandyPay session for ${order.orderNumber}: ${String(err)}`,
+      );
+      return { url: null };
+    }
   }
 
   async cancelForCustomer(userId: string, orderId: string) {

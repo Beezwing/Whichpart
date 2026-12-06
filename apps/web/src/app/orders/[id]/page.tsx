@@ -60,6 +60,7 @@ export default function OrderDetailPage() {
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [payUrl, setPayUrl] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -68,6 +69,18 @@ export default function OrderDetailPage() {
       setError(err instanceof ApiError ? err.message : "Couldn't load this order.");
     }
   }, [params.id]);
+
+  const awaiting = order?.status === "AWAITING_PAYMENT";
+  useEffect(() => {
+    if (!awaiting) return;
+    api
+      .get<{ url: string | null; paid?: boolean }>(`/orders/me/${params.id}/payment-link`)
+      .then((r) => {
+        setPayUrl(r.url);
+        if (r.paid) void load();
+      })
+      .catch(() => setPayUrl(null));
+  }, [awaiting, params.id, load]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -119,10 +132,18 @@ export default function OrderDetailPage() {
       {order.status === "AWAITING_PAYMENT" && (
         <div className="mb-4">
           <Alert variant="info">
-            Payment collection isn&apos;t wired up yet. This order is reserved until{" "}
+            {payUrl
+              ? "Your order is reserved — complete the payment to confirm it."
+              : "This supplier takes payment directly, so there's nothing to pay here yet."}{" "}
+            It's held until{" "}
             {order.paymentExpiresAt ? new Date(order.paymentExpiresAt).toLocaleTimeString() : "shortly"} — after that
             the stock is released automatically.
           </Alert>
+          {payUrl && (
+            <a href={payUrl} className="mt-3 inline-block">
+              <Button>Pay now</Button>
+            </a>
+          )}
         </div>
       )}
 

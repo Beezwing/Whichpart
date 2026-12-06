@@ -28,6 +28,8 @@ export interface HandyPaySessionStatus {
   amountMinor: number | null;
   currency: string | null;
   orderId: string | null;
+  /** Hosted payment page, while the session can still be paid. */
+  url: string | null;
 }
 
 /**
@@ -216,6 +218,16 @@ export class HandyPayService {
       currency:
         typeof s.currency === 'string' ? s.currency.toUpperCase() : null,
       orderId: typeof meta.order_id === 'string' ? meta.order_id : null,
+      url: (() => {
+        const u = typeof s.url === 'string' ? s.url : str(s.checkout_url);
+        try {
+          return u.startsWith('https://') && isHandyPayHost(new URL(u).host)
+            ? u
+            : null;
+        } catch {
+          return null;
+        }
+      })(),
     };
   }
 
