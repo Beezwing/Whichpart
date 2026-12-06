@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { mkdir, readFile, rm, writeFile } from 'fs/promises';
 import { join } from 'path';
@@ -66,10 +66,25 @@ export class StorageService {
 
   async read(key: string): Promise<Buffer> {
     if (this.useR2()) {
-      const res = await this.r2('GET', key);
-      return Buffer.from(await res.arrayBuffer());
+      try {
+        const res = await this.r2('GET', key);
+        return Buffer.from(await res.arrayBuffer());
+      } catch {
+        // Files uploaded before R2 was switched on still live on local
+        // disk (if it persisted) -- fall back to those rather than losing
+        // access to them.
+        try {
+          return await readFile(join(UPLOAD_ROOT, key));
+        } catch {
+          throw new NotFoundException('File not found.');
+        }
+      }
     }
-    return readFile(join(UPLOAD_ROOT, key));
+    try {
+      return await readFile(join(UPLOAD_ROOT, key));
+    } catch {
+      throw new NotFoundException('File not found.');
+    }
   }
 
   async delete(key: string): Promise<void> {
