@@ -8,12 +8,13 @@ import { useAuth } from "../../../lib/auth-context";
 import { Alert, Badge, Button, Card, Field, Input } from "../../../components/ui";
 import { SupplierTabs } from "../../../components/supplier-tabs";
 
-type Provider = "LUNIPAY" | "FYGARO" | "DIMEPAY";
+type Provider = "LUNIPAY" | "FYGARO" | "DIMEPAY" | "HANDYPAY";
 
 const PROVIDER_LABELS: Record<Provider, string> = {
   LUNIPAY: "LuniPay",
   FYGARO: "Fygaro",
   DIMEPAY: "DimePay",
+  HANDYPAY: "HandyPay",
 };
 
 interface PaymentAccount {
@@ -40,9 +41,18 @@ export default function PaymentPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const isDimePay = form.provider === "DIMEPAY";
+  const isHandyPay = form.provider === "HANDYPAY";
+  const needsSecret = isDimePay || isHandyPay;
+  const [supplierId, setSupplierId] = useState<string | null>(null);
+  const webhookUrl =
+    supplierId && typeof window !== "undefined"
+      ? `${window.location.origin}/api/webhooks/handypay/${supplierId}`
+      : null;
 
   const load = useCallback(async () => {
     try {
+      const me = await api.get<{ id: string }>("/suppliers/me").catch(() => null);
+      if (me?.id) setSupplierId(me.id);
       const res = await api.get<PaymentAccount | null>("/suppliers/me/payment-account");
       setAccount(res);
       if (res)
@@ -99,10 +109,10 @@ export default function PaymentPage() {
       <SupplierTabs />
 
       <Alert variant="info">
-        Customer payments go straight to <strong>your own</strong> LuniPay, Fygaro, or DimePay account — the
+        Customer payments go straight to <strong>your own</strong> HandyPay, DimePay, LuniPay, or Fygaro account — the
         marketplace never holds or touches your sale proceeds. Enter the same account you use to accept payments
-        today. For DimePay, we check your credentials against their real API before saving — LuniPay and Fygaro
-        aren&apos;t verified yet.
+        today. For HandyPay and DimePay, we check your credentials against their real API before saving, and customers
+        pay on a hosted checkout page — LuniPay and Fygaro aren&apos;t verified yet.
       </Alert>
 
       {error && (
@@ -124,7 +134,9 @@ export default function PaymentPage() {
             </p>
           )}
           {account.maskedApiSecret && (
-            <p className="break-words text-sm text-[var(--muted)]">Signing secret on file: {account.maskedApiSecret}</p>
+            <p className="break-words text-sm text-[var(--muted)]">
+              {account.provider === "HANDYPAY" ? "Webhook signing secret" : "Signing secret"} on file: {account.maskedApiSecret}
+            </p>
           )}
         </Card>
       )}
@@ -146,7 +158,7 @@ export default function PaymentPage() {
             </select>
           </Field>
           <Field
-            label={isDimePay ? "Account label (e.g. your business email)" : "Public payment identifier (e.g. your payment link ID)"}
+            label={isDimePay || isHandyPay ? "Account label (e.g. your business email)" : "Public payment identifier (e.g. your payment link ID)"}
             error={fieldErrors.publicIdentifier}
           >
             <Input
@@ -157,13 +169,26 @@ export default function PaymentPage() {
           <Field label={isDimePay ? "Client key" : "API key"} error={fieldErrors.apiKey}>
             <Input
               type="password"
-              placeholder={account ? "Enter a new key to replace the one on file" : ""}
+              placeholder={
+                account ? "Enter a new key to replace the one on file" : isHandyPay ? "hp_live_… (or hp_test_… to try it out)" : ""
+              }
               value={form.apiKey}
               onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
             />
           </Field>
-          {isDimePay && (
-            <Field label="Signing secret" error={fieldErrors.apiSecret}>
+          {isHandyPay && webhookUrl && (
+            <div className="rounded-lg bg-[var(--surface)] p-3 text-xs">
+              <p className="font-medium">Your HandyPay webhook URL</p>
+              <p className="mt-1 break-all font-mono">{webhookUrl}</p>
+              <p className="mt-1 text-[var(--muted)]">
+                In your HandyPay dashboard, add this as a webhook endpoint for the checkout session events, then paste
+                that endpoint&apos;s signing secret below. Orders are marked paid automatically once HandyPay confirms
+                payment.
+              </p>
+            </div>
+          )}
+          {needsSecret && (
+            <Field label={isHandyPay ? "Webhook signing secret" : "Signing secret"} error={fieldErrors.apiSecret}>
               <Input
                 type="password"
                 placeholder={account?.maskedApiSecret ? "Enter a new secret to replace the one on file" : ""}
@@ -171,8 +196,9 @@ export default function PaymentPage() {
                 onChange={(e) => setForm({ ...form, apiSecret: e.target.value })}
               />
               <p className="mt-1 text-xs text-[var(--muted)]">
-                From your DimePay dashboard&apos;s Developer section, alongside your client key. Used only to sign
-                requests — never sent to anyone directly.
+                {isHandyPay
+                  ? "Shown once when you create the webhook endpoint in your HandyPay dashboard. Used only to confirm payment notifications really came from HandyPay."
+                  : "From your DimePay dashboard's Developer section, alongside your client key. Used only to sign requests — never sent to anyone directly."}
               </p>
             </Field>
           )}

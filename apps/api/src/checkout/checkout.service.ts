@@ -17,6 +17,7 @@ import { CryptoService } from '../common/crypto.service';
 import { InventoryService } from '../common/inventory.service';
 import { EmailService } from '../email/email.service';
 import { DimePayService } from '../payments/dimepay.service';
+import { HandyPayService } from '../payments/handypay.service';
 
 type ProductWithSupplier = Prisma.ProductGetPayload<{
   include: { supplier: { include: { paymentAccount: true } } };
@@ -32,6 +33,7 @@ export class CheckoutService {
     private readonly crypto: CryptoService,
     private readonly email: EmailService,
     private readonly dimePay: DimePayService,
+    private readonly handyPay: HandyPayService,
     private readonly inventory: InventoryService,
   ) {}
 
@@ -335,6 +337,27 @@ export class CheckoutService {
       // A failed hosted-checkout call never blocks the order itself --
       // the customer just falls back to the existing "pay the supplier
       // directly, they'll confirm it" flow for this one order.
+    }
+
+    if (account.provider === 'HANDYPAY' && account.encryptedApiKey) {
+      const session = await this.handyPay.createCheckout(
+        this.crypto.decrypt(account.encryptedApiKey),
+        {
+          orderId: order.id,
+          orderNumber,
+          total,
+          currency: 'JMD',
+          customerEmail: order.customer.user.email,
+          description: `${supplier.tradingName} order ${orderNumber}`,
+        },
+      );
+      if (session) {
+        paymentUrl = session.url;
+        await this.prisma.payment.update({
+          where: { id: order.payments[0].id },
+          data: { providerReference: session.sessionId },
+        });
+      }
     }
 
     return {

@@ -19,6 +19,7 @@ import { AuditLogService } from '../common/audit-log.service';
 import { CryptoService } from '../common/crypto.service';
 import { StorageService } from '../storage/storage.service';
 import { DimePayService } from '../payments/dimepay.service';
+import { HandyPayService } from '../payments/handypay.service';
 import type { AuthenticatedUser } from '../common/current-user.decorator';
 
 const SUBMITTABLE_STATUSES: string[] = [
@@ -34,6 +35,7 @@ export class SuppliersService {
     private readonly storage: StorageService,
     private readonly crypto: CryptoService,
     private readonly dimePay: DimePayService,
+    private readonly handyPay: HandyPayService,
   ) {}
 
   private async requireOwnSupplier(userId: string) {
@@ -347,6 +349,7 @@ export class SuppliersService {
     });
     if (!account) return null;
     return {
+      supplierId,
       provider: account.provider,
       status: account.status,
       publicIdentifier: account.publicIdentifier,
@@ -371,6 +374,15 @@ export class SuppliersService {
       if (!result.valid) {
         throw new BadRequestException(
           result.reason ?? "Couldn't verify these DimePay credentials.",
+        );
+      }
+    }
+
+    if (input.provider === 'HANDYPAY') {
+      const result = await this.handyPay.verifyCredentials(input.apiKey);
+      if (!result.valid) {
+        throw new BadRequestException(
+          result.reason ?? "Couldn't verify this HandyPay API key.",
         );
       }
     }

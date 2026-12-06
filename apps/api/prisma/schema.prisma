@@ -91,6 +91,7 @@ enum PaymentProviderType {
   LUNIPAY
   FYGARO
   DIMEPAY
+  HANDYPAY
 }
 
 enum PromotionTier {

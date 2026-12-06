@@ -91,5 +91,6 @@ export const PaymentProvider = {
   LUNIPAY: "LUNIPAY",
   FYGARO: "FYGARO",
   DIMEPAY: "DIMEPAY",
+  HANDYPAY: "HANDYPAY",
 } as const;
 export type PaymentProvider = (typeof PaymentProvider)[keyof typeof PaymentProvider];
