@@ -62,6 +62,9 @@ export class HandyPayWebhookController {
     }
 
     const sessionId = HandyPayService.webhookSessionId(event);
+    this.logger.log(
+      `HandyPay webhook verified for ${supplierId}: type=${String(event.type)} session=${sessionId ?? 'none'}`,
+    );
     if (!sessionId) return { received: true };
 
     const payment = await this.prisma.payment.findFirst({
@@ -82,6 +85,9 @@ export class HandyPayWebhookController {
     const status = await this.handyPay.getSession(
       this.crypto.decrypt(account.encryptedApiKey),
       sessionId,
+    );
+    this.logger.log(
+      `HandyPay session ${sessionId}: paid=${String(status?.paid)} failed=${String(status?.failed)} amount=${String(status?.amountMinor)} ${String(status?.currency)}; order ${payment.order.orderNumber} is ${payment.order.status}`,
     );
     if (!status) return { received: true };
 
