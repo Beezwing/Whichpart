@@ -306,7 +306,9 @@ export class SuppliersService {
     });
     if (
       sub?.checkoutReference &&
-      (!sub.handypaySubscriptionId || sub.status !== 'ACTIVE')
+      (!sub.handypaySubscriptionId ||
+        sub.status !== 'ACTIVE' ||
+        (sub.currentPeriodEnd !== null && sub.currentPeriodEnd < new Date()))
     ) {
       await this.platformBilling.syncSubscriptions().catch(() => undefined);
       sub = await this.prisma.subscription.findFirst({

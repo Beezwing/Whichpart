@@ -98,6 +98,17 @@ export default function SubscriptionPage() {
     setJustSubscribed(new URLSearchParams(window.location.search).get("subscribed") === "1");
   }, []);
 
+  const confirming = justSubscribed && !!subscription && !subscription.handypaySubscriptionId;
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setInterval(() => void load(), 5000);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 120_000);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+    };
+  }, [confirming, load]);
+
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
@@ -176,9 +187,12 @@ export default function SubscriptionPage() {
         </div>
       )}
 
-      {justSubscribed && subscription && !subscription.handypaySubscriptionId && (
+      {confirming && (
         <div className="mb-4">
-          <Alert variant="info">Thanks — we&apos;re confirming your payment with HandyPay. Refresh in a moment.</Alert>
+          <Alert variant="info">
+            Thanks — we&apos;re confirming your payment with HandyPay. This page updates by itself. Please don&apos;t pay
+            again.
+          </Alert>
         </div>
       )}
 
@@ -234,7 +248,7 @@ export default function SubscriptionPage() {
             </div>
           )}
         </Card>
-      ) : subscription ? (
+      ) : subscription && !confirming ? (
         <Card className="mb-6">
           <p className="font-medium">
             {subscription.status === "TRIAL"

@@ -163,6 +163,9 @@ export class PlatformBillingService {
         "Online subscription payment isn't available yet.",
       );
     }
+    // An earlier checkout may already have gone through without us hearing
+    // yet: look first, so nobody ends up subscribed (and charged) twice.
+    await this.syncSubscriptions().catch(() => undefined);
     const sub = await this.prisma.subscription.findFirst({
       where: { id: subscriptionId, supplierId: supplier.id },
       include: { plan: true },
