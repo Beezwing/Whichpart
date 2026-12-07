@@ -221,29 +221,46 @@ export class HandyPayService {
         : Array.isArray((data as Record<string, unknown>)?.subscriptions)
           ? ((data as Record<string, unknown>).subscriptions as unknown[])
           : [];
-    return arr.map((raw) => {
-      const o = (raw ?? {}) as Record<string, unknown>;
-      const meta = (o.metadata ?? {}) as Record<string, unknown>;
-      const end = o.current_period_end ?? o.currentPeriodEnd ?? o.period_end;
-      let currentPeriodEnd: Date | null = null;
-      if (typeof end === 'number') {
-        currentPeriodEnd = new Date(end < 1e12 ? end * 1000 : end);
-      } else if (typeof end === 'string' && end) {
-        const d = new Date(end);
-        currentPeriodEnd = Number.isNaN(d.getTime()) ? null : d;
-      }
-      return {
-        id: str(o.id),
-        status: str(o.status).toLowerCase(),
-        cancelAtPeriodEnd:
-          o.cancel_at_period_end === true || o.cancelAtPeriodEnd === true,
-        currentPeriodEnd,
-        metadata: Object.fromEntries(
-          Object.entries(meta).map(([k, v]) => [k, str(v)]),
-        ),
-        raw: o,
-      };
-    });
+    return arr.map((raw) => this.normaliseSubscription(raw));
+  }
+
+  private normaliseSubscription(raw: unknown): HandyPaySubscription {
+    const o = (raw ?? {}) as Record<string, unknown>;
+    const meta = (o.metadata ?? {}) as Record<string, unknown>;
+    const end = o.current_period_end ?? o.currentPeriodEnd ?? o.period_end;
+    let currentPeriodEnd: Date | null = null;
+    if (typeof end === 'number') {
+      currentPeriodEnd = new Date(end < 1e12 ? end * 1000 : end);
+    } else if (typeof end === 'string' && end) {
+      const d = new Date(end);
+      currentPeriodEnd = Number.isNaN(d.getTime()) ? null : d;
+    }
+    return {
+      id: str(o.id),
+      status: str(o.status).toLowerCase(),
+      cancelAtPeriodEnd:
+        o.cancel_at_period_end === true || o.cancelAtPeriodEnd === true,
+      currentPeriodEnd,
+      metadata: Object.fromEntries(
+        Object.entries(meta).map(([k, v]) => [k, str(v)]),
+      ),
+      raw: o,
+    };
+  }
+
+  /** One subscription by id -- used when it has dropped out of the list. */
+  async getSubscriptionById(
+    apiKey: string,
+    id: string,
+  ): Promise<HandyPaySubscription | null> {
+    if (!/^[A-Za-z0-9_-]{4,255}$/.test(id)) return null;
+    const res = await fetch(
+      `${HANDYPAY_API}/subscriptions/${encodeURIComponent(id)}`,
+      { method: 'GET', headers: this.headers(apiKey) },
+    );
+    if (res.status !== 200) return null;
+    const s = this.unwrap(await res.json().catch(() => null));
+    return typeof s.id === 'string' ? this.normaliseSubscription(s) : null;
   }
 
   /** Cancels at the end of the period already paid for. */

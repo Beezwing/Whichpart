@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { HandyPayService } from './handypay.service';
 
@@ -11,8 +17,29 @@ import { HandyPayService } from './handypay.service';
  *                                      /api/webhooks/handypay-billing
  */
 @Injectable()
-export class PlatformBillingService {
+export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PlatformBillingService.name);
+  private timer?: NodeJS.Timeout;
+
+  /**
+   * Webhooks can be missed (or not subscribed to renewal events at all), so
+   * renewals, failures and cancellations are also picked up hourly.
+   */
+  onModuleInit() {
+    this.timer = setInterval(
+      () => {
+        this.syncSubscriptions().catch((err: unknown) =>
+          this.logger.warn(`Hourly subscription sync failed: ${String(err)}`),
+        );
+      },
+      60 * 60 * 1000,
+    );
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -222,6 +249,23 @@ export class PlatformBillingService {
     const key = this.apiKey;
     if (!key) return;
     const remote = await this.handyPay.listSubscriptions(key);
+    // One whose paid period has run out but is no longer listed (failed or
+    // cancelled) is looked up directly, so it doesn't stay "active" forever.
+    const listed = new Set(remote.map((r) => r.id));
+    const overdue = await this.prisma.subscription.findMany({
+      where: {
+        status: 'ACTIVE',
+        handypaySubscriptionId: { not: null },
+        currentPeriodEnd: { lt: new Date() },
+      },
+      select: { handypaySubscriptionId: true },
+    });
+    for (const o of overdue) {
+      const id = o.handypaySubscriptionId;
+      if (!id || listed.has(id)) continue;
+      const one = await this.handyPay.getSubscriptionById(key, id);
+      if (one) remote.push(one);
+    }
     for (const r of remote) {
       const ours = r.metadata.subscription_id;
       if (!ours || r.metadata.kind !== 'supplier_subscription') continue;
