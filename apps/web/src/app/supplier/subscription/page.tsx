@@ -21,6 +21,8 @@ interface SubscriptionRow {
   status: string;
   trialEndsAt: string | null;
   currentPeriodEnd: string | null;
+  cancelledAt: string | null;
+  handypaySubscriptionId: string | null;
   plan: Plan;
 }
 interface Invoice {
@@ -60,6 +62,11 @@ export default function SubscriptionPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [payingId, setPayingId] = useState<string | null>(null);
+  const [consentText, setConsentText] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const [subscribing, setSubscribing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [justSubscribed, setJustSubscribed] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -76,6 +83,19 @@ export default function SubscriptionPage() {
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  const planId = subscription?.plan.id;
+  useEffect(() => {
+    if (!planId) return;
+    api
+      .get<{ text: string }>(`/suppliers/me/subscription/consent/${planId}`)
+      .then((r) => setConsentText(r.text))
+      .catch(() => setConsentText(null));
+  }, [planId]);
+
+  useEffect(() => {
+    setJustSubscribed(new URLSearchParams(window.location.search).get("subscribed") === "1");
   }, []);
 
   useEffect(() => {
@@ -97,6 +117,34 @@ export default function SubscriptionPage() {
       setError(err instanceof ApiError ? err.message : "Couldn't switch plans.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function subscribe() {
+    setSubscribing(true);
+    setError(null);
+    try {
+      const { url } = await api.post<{ url: string }>("/suppliers/me/subscription/subscribe", {
+        acceptRecurring: true,
+      });
+      window.location.href = url;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't start the payment.");
+      setSubscribing(false);
+    }
+  }
+
+  async function cancelAutoPay() {
+    if (!window.confirm("Stop automatic payments? Your plan stays active until the end of the period you've paid for.")) return;
+    setCancelling(true);
+    setError(null);
+    try {
+      await api.post("/suppliers/me/subscription/cancel", {});
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't cancel.");
+    } finally {
+      setCancelling(false);
     }
   }
 
@@ -125,6 +173,12 @@ export default function SubscriptionPage() {
       {error && (
         <div className="mb-4">
           <Alert variant="error">{error}</Alert>
+        </div>
+      )}
+
+      {justSubscribed && subscription && !subscription.handypaySubscriptionId && (
+        <div className="mb-4">
+          <Alert variant="info">Thanks — we&apos;re confirming your payment with HandyPay. Refresh in a moment.</Alert>
         </div>
       )}
 
@@ -164,11 +218,63 @@ export default function SubscriptionPage() {
         <Alert variant="info">Your subscription will start automatically once your application is approved.</Alert>
       )}
 
+      {subscription && subscription.handypaySubscriptionId && subscription.status === "ACTIVE" ? (
+        <Card className="mb-6">
+          <p className="font-medium">Automatic payments are on</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            {subscription.cancelledAt
+              ? `Cancelled — your plan stays active until ${subscription.currentPeriodEnd ? new Date(subscription.currentPeriodEnd).toLocaleDateString() : "the end of the period you paid for"}, then stops.`
+              : `Your card is charged ${subscription.plan.currency} ${subscription.plan.price} every ${subscription.plan.billingPeriod === "ANNUAL" ? "year" : "month"}${subscription.currentPeriodEnd ? `; next charge ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}` : ""}.`}
+          </p>
+          {!subscription.cancelledAt && (
+            <div className="mt-3">
+              <Button variant="secondary" disabled={cancelling} onClick={() => void cancelAutoPay()}>
+                {cancelling ? "Cancelling…" : "Cancel automatic payments"}
+              </Button>
+            </div>
+          )}
+        </Card>
+      ) : subscription ? (
+        <Card className="mb-6">
+          <p className="font-medium">
+            {subscription.status === "TRIAL"
+              ? "Start your paid plan"
+              : subscription.status === "PAST_DUE"
+                ? "Your last payment didn't go through"
+                : "Your free trial has ended — subscribe to keep selling"}
+          </p>
+          {subscription.status === "TRIAL" && subscription.trialEndsAt && (
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Your free trial runs until {new Date(subscription.trialEndsAt).toLocaleDateString()}. You can subscribe now
+              or any time before then — you&apos;re charged when you subscribe.
+            </p>
+          )}
+          {consentText && (
+            <label className="mt-3 flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={agreed}
+                onChange={(e) => setAgreed(e.target.checked)}
+              />
+              <span>{consentText}</span>
+            </label>
+          )}
+          <div className="mt-3">
+            <Button disabled={!agreed || subscribing || !consentText} onClick={() => void subscribe()}>
+              {subscribing
+                ? "Opening HandyPay…"
+                : `Subscribe — pay ${subscription.plan.currency} ${subscription.plan.price}`}
+            </Button>
+          </div>
+        </Card>
+      ) : null}
+
       <h2 className="mb-3 text-lg font-medium">Available plans</h2>
       <p className="mb-4 text-xs text-[var(--muted)]">
         Pay monthly, or the year upfront on the Annual plan — either way, a {(Number(plans[0]?.commissionRate ?? 0) * 100).toFixed(1)}%
-        commission applies per sale. Billing is by statement at the end of each month (see below) — you pay each one online with
-        HandyPay, and nothing is charged automatically.
+        commission applies per sale. The plan fee is charged automatically by card through HandyPay once you subscribe, and you can cancel
+        any time. Sales commission is billed on a monthly statement (see below), which you pay online with HandyPay.
       </p>
       <div className="grid grid-cols-2 gap-4">
         {plans.map((plan) => {

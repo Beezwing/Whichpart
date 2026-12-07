@@ -72,11 +72,11 @@ export class AdminInvoicesService {
         continue;
       }
 
-      const plan = supplier.subscriptions[0]?.plan;
-      // Only a supplier on a MONTHLY plan owes a service fee this invoice --
-      // an ANNUAL plan's fee was already paid upfront and doesn't repeat.
-      const serviceFeeAmount =
-        plan?.billingPeriod === 'MONTHLY' ? Number(plan.price) : 0;
+      // The plan fee itself (monthly or annual) is charged automatically by
+      // the supplier's subscription through HandyPay, so a statement now
+      // covers the sales commission only -- adding the fee here would bill
+      // it twice.
+      const serviceFeeAmount = 0;
 
       const paidOrders = await this.prisma.order.findMany({
         where: {

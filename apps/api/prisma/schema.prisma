@@ -313,6 +313,15 @@ model Subscription {
   currentPeriodEnd  DateTime?
   gracePeriodEndsAt DateTime?
   cancelledAt       DateTime?
+  // Automatic renewal through HandyPay (the marketplace's own account).
+  // checkoutReference = the subscription checkout the supplier was sent to;
+  // handypaySubscriptionId is filled once HandyPay reports it active.
+  handypaySubscriptionId String?
+  checkoutReference      String?
+  // The supplier's explicit agreement to recurring charges, kept verbatim.
+  consentAt         DateTime?
+  consentVersion    String?
+  consentText       String?
   createdAt         DateTime           @default(now())
 
   @@index([supplierId])

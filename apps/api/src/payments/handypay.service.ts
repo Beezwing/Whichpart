@@ -24,6 +24,16 @@ export interface CreateHandyPaySessionInput {
   metadata?: Record<string, string>;
 }
 
+export interface HandyPaySubscription {
+  id: string;
+  /** Lower-cased HandyPay/Stripe-style status: active, trialing, past_due, canceled... */
+  status: string;
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd: Date | null;
+  metadata: Record<string, string>;
+  raw: Record<string, unknown>;
+}
+
 export interface HandyPaySessionStatus {
   paid: boolean;
   /** Terminal failure (expired / failed) -- the customer must start again. */
@@ -115,6 +125,139 @@ export class HandyPayService {
       );
       return { valid: true };
     }
+  }
+
+  /**
+   * Hosted checkout for a RECURRING charge (inline pricing: the amount and
+   * schedule are ours, nothing is stored in HandyPay's catalogue). The
+   * customer sees the schedule and enters their card on HandyPay's page;
+   * HandyPay then charges it every interval until cancelled.
+   */
+  async createSubscriptionCheckout(
+    apiKey: string,
+    input: {
+      amount: number;
+      currency: string;
+      interval: 'month' | 'year';
+      name: string;
+      customerEmail: string;
+      successUrl: string;
+      cancelUrl: string;
+      metadata: Record<string, string>;
+    },
+  ): Promise<{ url: string; sessionId: string } | null> {
+    const amount = Math.round(input.amount * 100);
+    if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+    try {
+      const res = await fetch(`${HANDYPAY_API}/subscription-sessions`, {
+        method: 'POST',
+        headers: this.headers(apiKey),
+        body: JSON.stringify({
+          amount_cents: amount,
+          currency: input.currency.toLowerCase(),
+          interval: input.interval,
+          interval_count: 1,
+          name: input.name.slice(0, 120),
+          quantity: 1,
+          customer_email: input.customerEmail || undefined,
+          success_url: input.successUrl,
+          cancel_url: input.cancelUrl,
+          metadata: input.metadata,
+        }),
+      });
+      const json: unknown = await res.json().catch(() => null);
+      const s = this.unwrap(json);
+      const id = this.sessionId(s);
+      const url =
+        typeof s.url === 'string'
+          ? s.url
+          : typeof s.checkout_url === 'string'
+            ? s.checkout_url
+            : '';
+      if ((res.status !== 200 && res.status !== 201) || !id) {
+        this.logger.warn(
+          `HandyPay subscription checkout failed: HTTP ${res.status} ${JSON.stringify(json).slice(0, 300)}`,
+        );
+        return null;
+      }
+      let host = '';
+      try {
+        host = new URL(url).host;
+      } catch {
+        /* not a URL */
+      }
+      if (!url.startsWith('https://') || !isHandyPayHost(host)) {
+        this.logger.warn('HandyPay returned an unexpected subscription page');
+        return null;
+      }
+      return { url, sessionId: id };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `HandyPay subscription checkout errored: ${String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * The merchant's subscriptions, normalised. HandyPay's payload isn't
+   * fully documented, so every field is read defensively.
+   */
+  async listSubscriptions(apiKey: string): Promise<HandyPaySubscription[]> {
+    const res = await fetch(`${HANDYPAY_API}/subscriptions?limit=100`, {
+      method: 'GET',
+      headers: this.headers(apiKey),
+    });
+    if (res.status !== 200) {
+      throw new Error(`HandyPay subscription list failed (HTTP ${res.status})`);
+    }
+    const json: unknown = await res.json().catch(() => null);
+    const root = (json ?? {}) as Record<string, unknown>;
+    const data = (root.data ?? root) as unknown;
+    const arr: unknown[] = Array.isArray(data)
+      ? data
+      : Array.isArray((data as Record<string, unknown>)?.data)
+        ? ((data as Record<string, unknown>).data as unknown[])
+        : Array.isArray((data as Record<string, unknown>)?.subscriptions)
+          ? ((data as Record<string, unknown>).subscriptions as unknown[])
+          : [];
+    return arr.map((raw) => {
+      const o = (raw ?? {}) as Record<string, unknown>;
+      const meta = (o.metadata ?? {}) as Record<string, unknown>;
+      const end = o.current_period_end ?? o.currentPeriodEnd ?? o.period_end;
+      let currentPeriodEnd: Date | null = null;
+      if (typeof end === 'number') {
+        currentPeriodEnd = new Date(end < 1e12 ? end * 1000 : end);
+      } else if (typeof end === 'string' && end) {
+        const d = new Date(end);
+        currentPeriodEnd = Number.isNaN(d.getTime()) ? null : d;
+      }
+      return {
+        id: str(o.id),
+        status: str(o.status).toLowerCase(),
+        cancelAtPeriodEnd:
+          o.cancel_at_period_end === true || o.cancelAtPeriodEnd === true,
+        currentPeriodEnd,
+        metadata: Object.fromEntries(
+          Object.entries(meta).map(([k, v]) => [k, str(v)]),
+        ),
+        raw: o,
+      };
+    });
+  }
+
+  /** Cancels at the end of the period already paid for. */
+  async cancelSubscription(apiKey: string, id: string): Promise<boolean> {
+    if (!/^[A-Za-z0-9_-]{4,255}$/.test(id)) return false;
+    const res = await fetch(
+      `${HANDYPAY_API}/subscriptions/${encodeURIComponent(id)}/cancel`,
+      { method: 'POST', headers: this.headers(apiKey) },
+    );
+    if (res.status !== 200 && res.status !== 201) {
+      this.logger.warn(`HandyPay cancel failed (HTTP ${res.status})`);
+      return false;
+    }
+    return true;
   }
 
   /** Creates a hosted checkout; null on any failure (order falls back to manual). */

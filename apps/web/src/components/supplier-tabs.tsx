@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { api } from "../lib/api";
 
 const TABS = [
   { href: "/supplier", label: "Overview", tour: "tab-overview" },
@@ -19,6 +20,34 @@ export function SupplierTabs() {
   const navRef = useRef<HTMLElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Day-30 prompt: a trial that's ending (or ended), or a payment that failed,
+  // is flagged on every supplier page, not just the Subscription tab.
+  useEffect(() => {
+    api
+      .get<{ status: string; trialEndsAt: string | null; handypaySubscriptionId: string | null } | null>(
+        "/suppliers/me/subscription",
+      )
+      .then((sub) => {
+        if (!sub) return;
+        const daysLeft = sub.trialEndsAt
+          ? Math.ceil((new Date(sub.trialEndsAt).getTime() - Date.now()) / 86_400_000)
+          : null;
+        if (sub.status === "EXPIRED") {
+          setNotice("Your free trial has ended. Subscribe to keep selling on Which Part?.");
+        } else if (sub.status === "PAST_DUE") {
+          setNotice("Your last subscription payment didn't go through. Please update it.");
+        } else if (sub.status === "TRIAL" && daysLeft !== null && daysLeft <= 7) {
+          setNotice(
+            daysLeft <= 0
+              ? "Your free trial ends today. Subscribe to keep selling."
+              : `Your free trial ends in ${daysLeft} day${daysLeft === 1 ? "" : "s"}. Subscribe to keep selling.`,
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   // Same fade-hint pattern as the top nav bar (nav-bar.tsx) -- a scrollable
   // strip with no scrollbar and no other visual cue left "Payment" (and now
@@ -45,6 +74,14 @@ export function SupplierTabs() {
 
   return (
     <div className="relative mb-8">
+      {notice && pathname !== "/supplier/subscription" && (
+        <Link
+          href="/supplier/subscription"
+          className="mb-4 block rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm font-medium"
+        >
+          {notice} →
+        </Link>
+      )}
       {/* overflow-x-auto + shrink-0/whitespace-nowrap on each tab: on a
           narrow screen this scrolls horizontally instead of clipping later
           tabs off-screen with no way to reach them. */}

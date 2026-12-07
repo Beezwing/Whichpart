@@ -128,4 +128,148 @@ export class PlatformBillingService {
     });
     return { url: session.url };
   }
+
+  // ---------- Recurring subscription fee ----------
+
+  /** Version of the wording below; bump it when the wording changes. */
+  static readonly CONSENT_VERSION = 'recurring-v1';
+
+  static consentText(plan: {
+    name: string;
+    price: unknown;
+    currency: string;
+    billingPeriod: string;
+  }): string {
+    const every = plan.billingPeriod === 'ANNUAL' ? 'year' : 'month';
+    const amount = Number(plan.price).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return (
+      `I authorise Which Part? to charge my card ${plan.currency} ${amount} today and then every ${every} for the ${plan.name} plan, automatically, until I cancel. ` +
+      `I can cancel at any time from the Subscription page; cancelling stops future charges and my plan stays active until the end of the period I have already paid for. ` +
+      `The sales commission is billed separately on my monthly statement, and I have read the Seller Agreement.`
+    );
+  }
+
+  /** Starts (or restarts) the supplier's paid plan: records consent, returns the HandyPay card page. */
+  async startSubscription(
+    supplier: { id: string; email: string; tradingName: string },
+    subscriptionId: string,
+  ): Promise<{ url: string }> {
+    const key = this.apiKey;
+    if (!key) {
+      throw new BadRequestException(
+        "Online subscription payment isn't available yet.",
+      );
+    }
+    const sub = await this.prisma.subscription.findFirst({
+      where: { id: subscriptionId, supplierId: supplier.id },
+      include: { plan: true },
+    });
+    if (!sub) throw new BadRequestException('Subscription not found.');
+    if (sub.handypaySubscriptionId && sub.status === 'ACTIVE') {
+      throw new BadRequestException('Your subscription is already active.');
+    }
+    if (sub.plan.currency !== 'JMD') {
+      throw new BadRequestException(
+        "This plan can't be paid online. Please contact support.",
+      );
+    }
+    const web = process.env.WEB_APP_ORIGIN ?? 'http://localhost:3000';
+    const session = await this.handyPay.createSubscriptionCheckout(key, {
+      amount: Number(sub.plan.price),
+      currency: 'JMD',
+      interval: sub.plan.billingPeriod === 'ANNUAL' ? 'year' : 'month',
+      name: `Which Part? ${sub.plan.name} plan`,
+      customerEmail: supplier.email,
+      successUrl: `${web}/supplier/subscription?subscribed=1`,
+      cancelUrl: `${web}/supplier/subscription`,
+      metadata: {
+        kind: 'supplier_subscription',
+        subscription_id: sub.id,
+        supplier_id: supplier.id,
+      },
+    });
+    if (!session) {
+      throw new BadRequestException(
+        "Couldn't start the payment. Please try again in a moment.",
+      );
+    }
+    await this.prisma.subscription.update({
+      where: { id: sub.id },
+      data: {
+        checkoutReference: session.sessionId,
+        consentAt: new Date(),
+        consentVersion: PlatformBillingService.CONSENT_VERSION,
+        consentText: PlatformBillingService.consentText(sub.plan),
+      },
+    });
+    return { url: session.url };
+  }
+
+  /**
+   * Pulls HandyPay's subscriptions and updates ours: a checkout that
+   * finished becomes ACTIVE, a failed renewal PAST_DUE, a cancelled one
+   * stops renewing. Matching is by the subscription_id we put in the
+   * checkout's metadata, so one supplier's payment can never activate
+   * another's plan. Safe to run as often as needed.
+   */
+  async syncSubscriptions(): Promise<void> {
+    const key = this.apiKey;
+    if (!key) return;
+    const remote = await this.handyPay.listSubscriptions(key);
+    for (const r of remote) {
+      const ours = r.metadata.subscription_id;
+      if (!ours || r.metadata.kind !== 'supplier_subscription') continue;
+      const sub = await this.prisma.subscription.findUnique({
+        where: { id: ours },
+      });
+      if (!sub) continue;
+      this.logger.log(
+        `HandyPay subscription ${r.id}: status=${r.status} cancelAtPeriodEnd=${String(r.cancelAtPeriodEnd)} periodEnd=${r.currentPeriodEnd?.toISOString() ?? 'n/a'} keys=${Object.keys(r.raw).join(',')}`,
+      );
+      const data: Record<string, unknown> = { handypaySubscriptionId: r.id };
+      if (r.currentPeriodEnd) data.currentPeriodEnd = r.currentPeriodEnd;
+      if (['active', 'trialing', 'paid'].includes(r.status)) {
+        data.status = 'ACTIVE';
+        data.gracePeriodEndsAt = null;
+        if (r.cancelAtPeriodEnd && !sub.cancelledAt)
+          data.cancelledAt = new Date();
+      } else if (['past_due', 'unpaid', 'incomplete'].includes(r.status)) {
+        data.status = 'PAST_DUE';
+      } else if (['canceled', 'cancelled', 'ended'].includes(r.status)) {
+        data.status = 'CANCELLED';
+        if (!sub.cancelledAt) data.cancelledAt = new Date();
+      } else {
+        continue;
+      }
+      await this.prisma.subscription.update({ where: { id: sub.id }, data });
+    }
+  }
+
+  /** Stops auto-renewal at the end of the paid period. */
+  async cancelSubscription(supplierId: string): Promise<void> {
+    const key = this.apiKey;
+    const sub = await this.prisma.subscription.findFirst({
+      where: { supplierId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!sub?.handypaySubscriptionId) {
+      throw new BadRequestException('There is no automatic payment to cancel.');
+    }
+    if (sub.cancelledAt) return;
+    if (
+      !key ||
+      !(await this.handyPay.cancelSubscription(key, sub.handypaySubscriptionId))
+    ) {
+      throw new BadRequestException(
+        "Couldn't cancel just now. Please try again in a moment.",
+      );
+    }
+    await this.prisma.subscription.update({
+      where: { id: sub.id },
+      data: { cancelledAt: new Date() },
+    });
+  }
 }

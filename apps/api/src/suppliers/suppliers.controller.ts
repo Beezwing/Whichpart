@@ -158,6 +158,27 @@ export class SuppliersController {
     return this.suppliersService.getSubscription(user.id);
   }
 
+  @Post('me/subscription/subscribe')
+  @Auth()
+  subscribe(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body('acceptRecurring') acceptRecurring: unknown,
+  ) {
+    return this.suppliersService.subscribe(user.id, acceptRecurring);
+  }
+
+  @Post('me/subscription/cancel')
+  @Auth()
+  cancelSubscription(@CurrentUser() user: AuthenticatedUser) {
+    return this.suppliersService.cancelSubscription(user.id);
+  }
+
+  @Get('me/subscription/consent/:planId')
+  @Auth()
+  consentText(@Param('planId') planId: string) {
+    return this.suppliersService.consentTextFor(planId);
+  }
+
   @Post('me/subscription/plan')
   @Auth()
   choosePlan(

@@ -44,6 +44,19 @@ export class HandyPayBillingWebhookController {
     this.logger.log(
       `HandyPay billing webhook verified: type=${String(event.type)} session=${sessionId ?? 'none'}`,
     );
+    // Subscription checkouts, renewals and failures: re-read HandyPay's own
+    // subscription list rather than trust anything in the event body.
+    if (
+      /^(customer\.subscription\.|invoice\.|checkout\.session\.)/.test(
+        String(event.type),
+      )
+    ) {
+      await this.billing
+        .syncSubscriptions()
+        .catch((err: unknown) =>
+          this.logger.warn(`Subscription sync failed: ${String(err)}`),
+        );
+    }
     if (!sessionId) return { received: true };
     const invoice = await this.prisma.supplierInvoice.findFirst({
       where: { providerReference: sessionId },

@@ -297,11 +297,84 @@ export class SuppliersService {
 
   async getSubscription(userId: string) {
     const supplierId = await this.requireSupplierId(userId);
-    return this.prisma.subscription.findFirst({
+    // A supplier back from HandyPay's card page may beat the webhook, and a
+    // renewal may have failed since they last looked: re-read first.
+    let sub = await this.prisma.subscription.findFirst({
       where: { supplierId },
       orderBy: { createdAt: 'desc' },
       include: { plan: true },
     });
+    if (
+      sub?.checkoutReference &&
+      (!sub.handypaySubscriptionId || sub.status !== 'ACTIVE')
+    ) {
+      await this.platformBilling.syncSubscriptions().catch(() => undefined);
+      sub = await this.prisma.subscription.findFirst({
+        where: { supplierId },
+        orderBy: { createdAt: 'desc' },
+        include: { plan: true },
+      });
+    }
+    // The free trial ran out and nothing was paid: say so.
+    if (
+      sub?.status === 'TRIAL' &&
+      sub.trialEndsAt &&
+      sub.trialEndsAt < new Date()
+    ) {
+      return this.prisma.subscription.update({
+        where: { id: sub.id },
+        data: { status: 'EXPIRED' },
+        include: { plan: true },
+      });
+    }
+    return sub;
+  }
+
+  async subscribe(userId: string, acceptRecurring: unknown) {
+    if (acceptRecurring !== true) {
+      throw new BadRequestException(
+        'Please tick the box to agree to the recurring charge.',
+      );
+    }
+    const supplier = await this.requireOwnSupplier(userId);
+    const sub = await this.prisma.subscription.findFirst({
+      where: { supplierId: supplier.id },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!sub) {
+      throw new BadRequestException(
+        'Your subscription starts automatically once your application is approved.',
+      );
+    }
+    return this.platformBilling.startSubscription(
+      {
+        id: supplier.id,
+        email: supplier.email,
+        tradingName: supplier.tradingName,
+      },
+      sub.id,
+    );
+  }
+
+  async cancelSubscription(userId: string) {
+    const supplierId = await this.requireSupplierId(userId);
+    await this.platformBilling.cancelSubscription(supplierId);
+    await this.auditLog.record({
+      actorUserId: userId,
+      action: 'SUPPLIER_SUBSCRIPTION_CANCELLED',
+      resourceType: 'Supplier',
+      resourceId: supplierId,
+    });
+    return this.getSubscription(userId);
+  }
+
+  /** The exact wording a supplier agrees to for a plan (shown before they tick the box). */
+  async consentTextFor(planId: string) {
+    const plan = await this.prisma.subscriptionPlan.findFirst({
+      where: { id: planId, isActive: true },
+    });
+    if (!plan) throw new BadRequestException('That plan is not available.');
+    return { text: PlatformBillingService.consentText(plan) };
   }
 
   async choosePlan(userId: string, input: ChoosePlanInput) {
@@ -318,6 +391,11 @@ export class SuppliersService {
     if (!existing) {
       throw new BadRequestException(
         'Your subscription starts automatically once your application is approved.',
+      );
+    }
+    if (existing.handypaySubscriptionId && existing.status === 'ACTIVE') {
+      throw new BadRequestException(
+        'Cancel your current subscription first (it stays active until the period you paid for ends), then choose a new plan.',
       );
     }
 

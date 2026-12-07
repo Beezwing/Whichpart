@@ -46,9 +46,21 @@ export default function SellerAgreementPage() {
           otherwise) on your sales — none of that runs through us.
         </p>
         <p>
-          During this pilot phase, order status (marking an order paid, processing, ready, or delivered) is
-          something you update by hand from your dashboard once you&apos;ve confirmed payment directly through your
-          own provider — this system doesn&apos;t yet automatically verify a charge on your behalf.
+          When a customer pays through your connected HandyPay account, we check the payment with HandyPay and mark
+          the order paid automatically. If a payment can&apos;t be confirmed that way, you can still confirm it
+          yourself from your dashboard once you&apos;ve checked it in your own HandyPay account.
+        </p>
+        <p>
+          <strong>Subscription fee and automatic charges.</strong> After your free trial you pay the plan fee shown on
+          the Subscription page — monthly, or yearly in advance on the Annual plan. When you subscribe you tick a box
+          agreeing to be charged that amount by card immediately and then automatically each month (or year) until
+          you cancel; your card details are held by HandyPay, never by us. You can cancel automatic payments at any
+          time from the Subscription page: no further charges are taken, and your plan stays active until the end of
+          the period you have already paid for. Fees already paid are not refunded for a partly used period unless the
+          law requires it. If a renewal payment fails, your plan is marked past due and we may limit your ability to sell
+          until it is paid. Separately, a {brand.shortName} commission on each sale is billed on a monthly statement,
+          which you pay online. We will tell you before changing a fee, and a change applies from your next billing
+          period.
         </p>
       </section>
 
