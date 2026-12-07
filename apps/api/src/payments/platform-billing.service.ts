@@ -26,14 +26,15 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
    * renewals, failures and cancellations are also picked up hourly.
    */
   onModuleInit() {
-    this.timer = setInterval(
-      () => {
-        this.syncSubscriptions().catch((err: unknown) =>
-          this.logger.warn(`Hourly subscription sync failed: ${String(err)}`),
-        );
-      },
-      60 * 60 * 1000,
-    );
+    const run = () => {
+      this.syncSubscriptions().catch((err: unknown) =>
+        this.logger.warn(`Scheduled subscription sync failed: ${String(err)}`),
+      );
+    };
+    // Once shortly after each restart (so frequent deploys don't keep
+    // pushing the check back), then hourly.
+    setTimeout(run, 20_000).unref();
+    this.timer = setInterval(run, 60 * 60 * 1000);
     this.timer.unref();
   }
 
@@ -272,7 +273,15 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
       const sub = await this.prisma.subscription.findUnique({
         where: { id: ours },
       });
-      if (!sub) continue;
+      if (!sub) {
+        // Still at HandyPay but its supplier is gone here: if it isn't set
+        // to cancel, someone may keep being charged.
+        const ends = r.cancelAtPeriodEnd || r.status.startsWith('cancel');
+        this.logger[ends ? 'log' : 'warn'](
+          `Unmatched HandyPay subscription ${r.id}: status=${r.status} cancelAtPeriodEnd=${String(r.cancelAtPeriodEnd)} periodEnd=${r.currentPeriodEnd?.toISOString() ?? 'n/a'}`,
+        );
+        continue;
+      }
       this.logger.log(
         `HandyPay subscription ${r.id}: status=${r.status} cancelAtPeriodEnd=${String(r.cancelAtPeriodEnd)} periodEnd=${r.currentPeriodEnd?.toISOString() ?? 'n/a'} keys=${Object.keys(r.raw).join(',')}`,
       );
