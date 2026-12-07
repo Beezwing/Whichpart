@@ -222,7 +222,7 @@ export default function SubscriptionPage() {
             )}
             {subscription.currentPeriodEnd && (
               <div>
-                <dt className="text-xs uppercase">Renews</dt>
+                <dt className="text-xs uppercase">{subscription.cancelledAt ? "Ends" : "Renews"}</dt>
                 <dd>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</dd>
               </div>
             )}
@@ -234,7 +234,7 @@ export default function SubscriptionPage() {
 
       {subscription && subscription.handypaySubscriptionId && subscription.status === "ACTIVE" ? (
         <Card className="mb-6">
-          <p className="font-medium">Automatic payments are on</p>
+          <p className="font-medium">Automatic payments are {subscription.cancelledAt ? "off" : "on"}</p>
           <p className="mt-1 text-sm text-[var(--muted)]">
             {subscription.cancelledAt
               ? `Cancelled — your plan stays active until ${subscription.currentPeriodEnd ? new Date(subscription.currentPeriodEnd).toLocaleDateString() : "the end of the period you paid for"}, then stops.`
