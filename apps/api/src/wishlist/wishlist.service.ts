@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { paidSupplierWhere } from '../common/paid-supplier';
 
 @Injectable()
 export class WishlistService {
@@ -18,7 +19,14 @@ export class WishlistService {
   async list(userId: string) {
     const customerId = await this.requireCustomerId(userId);
     const rows = await this.prisma.wishlist.findMany({
-      where: { customerId },
+      // A saved part stays saved while its supplier is unpaid, just hidden.
+      where: {
+        customerId,
+        OR: [
+          { productId: null },
+          { product: { is: { supplier: paidSupplierWhere() } } },
+        ],
+      },
       orderBy: { createdAt: 'desc' },
       include: {
         product: {

@@ -18,6 +18,7 @@ import { InventoryService } from '../common/inventory.service';
 import { EmailService } from '../email/email.service';
 import { DimePayService } from '../payments/dimepay.service';
 import { HandyPayService } from '../payments/handypay.service';
+import { paidSupplierWhere } from '../common/paid-supplier';
 
 type ProductWithSupplier = Prisma.ProductGetPayload<{
   include: { supplier: { include: { paymentAccount: true } } };
@@ -58,7 +59,7 @@ export class CheckoutService {
       where: {
         id: { in: productIds },
         isActive: true,
-        supplier: { verificationStatus: 'APPROVED' },
+        supplier: paidSupplierWhere(),
       },
       include: { supplier: { include: { paymentAccount: true } } },
     });

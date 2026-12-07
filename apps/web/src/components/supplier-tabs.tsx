@@ -35,14 +35,14 @@ export function SupplierTabs() {
           ? Math.ceil((new Date(sub.trialEndsAt).getTime() - Date.now()) / 86_400_000)
           : null;
         if (sub.status === "EXPIRED") {
-          setNotice("Your free trial has ended. Subscribe to keep selling on Which Part?.");
+          setNotice("Your free trial has ended and your items are hidden from buyers. Subscribe to show them again.");
         } else if (sub.status === "PAST_DUE") {
-          setNotice("Your last subscription payment didn't go through. Please update it.");
+          setNotice("Your payment didn't go through, so your items are hidden from buyers. Pay now to show them again.");
+        } else if (sub.status === "CANCELLED") {
+          setNotice("Your plan has ended and your items are hidden from buyers. Subscribe to show them again.");
         } else if (sub.status === "TRIAL" && daysLeft !== null && daysLeft <= 7) {
           setNotice(
-            daysLeft <= 0
-              ? "Your free trial ends today. Subscribe to keep selling."
-              : `Your free trial ends in ${daysLeft} day${daysLeft === 1 ? "" : "s"}. Subscribe to keep selling.`,
+            `Your free trial ends ${daysLeft <= 1 ? "within a day" : `in ${daysLeft} days`}. Subscribe before then or your items will be hidden from buyers.`,
           );
         }
       })

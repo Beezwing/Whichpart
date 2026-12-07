@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { paidSupplierWhere } from '../common/paid-supplier';
 
 export interface SearchProductsQuery {
   q?: string;
@@ -59,7 +60,7 @@ export class SearchService {
   async searchProducts(query: SearchProductsQuery) {
     const where: Prisma.ProductWhereInput = {
       isActive: true,
-      supplier: { verificationStatus: 'APPROVED' },
+      supplier: paidSupplierWhere(),
     };
 
     const and: Prisma.ProductWhereInput[] = [];

@@ -263,12 +263,23 @@ export class HandyPayService {
     return typeof s.id === 'string' ? this.normaliseSubscription(s) : null;
   }
 
-  /** Cancels at the end of the period already paid for. */
-  async cancelSubscription(apiKey: string, id: string): Promise<boolean> {
+  /**
+   * Cancels at the end of the period already paid for, or at once (which also
+   * stops further attempts to collect a failed payment).
+   */
+  async cancelSubscription(
+    apiKey: string,
+    id: string,
+    { atPeriodEnd = true }: { atPeriodEnd?: boolean } = {},
+  ): Promise<boolean> {
     if (!/^[A-Za-z0-9_-]{4,255}$/.test(id)) return false;
     const res = await fetch(
       `${HANDYPAY_API}/subscriptions/${encodeURIComponent(id)}/cancel`,
-      { method: 'POST', headers: this.headers(apiKey) },
+      {
+        method: 'POST',
+        headers: this.headers(apiKey),
+        body: JSON.stringify({ at_period_end: atPeriodEnd }),
+      },
     );
     if (res.status !== 200 && res.status !== 201) {
       this.logger.warn(`HandyPay cancel failed (HTTP ${res.status})`);

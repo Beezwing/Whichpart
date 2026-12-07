@@ -2,13 +2,15 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { AvailabilityRequestInput } from '@autoparts/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../common/inventory.service';
+import { paidSupplierWhere } from '../common/paid-supplier';
 
 /**
  * Everything here is public and unauthenticated (Rule 10) — but every
  * query still filters to isActive products from APPROVED suppliers only
  * (Rule 9). A product/supplier that fails that check 404s exactly like
  * one that doesn't exist; we never reveal that a draft/suspended record
- * exists at all.
+ * exists at all. Products also need their supplier to be paid up
+ * (paidSupplierWhere); the supplier's profile page stays, without items.
  */
 @Injectable()
 export class MarketplaceService {
@@ -22,7 +24,7 @@ export class MarketplaceService {
       where: {
         id,
         isActive: true,
-        supplier: { verificationStatus: 'APPROVED' },
+        supplier: paidSupplierWhere(),
       },
       include: {
         images: { orderBy: { sortOrder: 'asc' } },
@@ -67,7 +69,13 @@ export class MarketplaceService {
             deliveryZones: true,
           },
         },
-        _count: { select: { products: { where: { isActive: true } } } },
+        _count: {
+          select: {
+            products: {
+              where: { isActive: true, supplier: paidSupplierWhere() },
+            },
+          },
+        },
       },
     });
     if (!supplier) throw new NotFoundException('Supplier not found.');

@@ -6,7 +6,35 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { HandyPayService } from './handypay.service';
+import { HandyPayService, type HandyPaySubscription } from './handypay.service';
+
+/** Higher wins when several HandyPay subscriptions share one record of ours. */
+function liveness(status: string): number {
+  if (['active', 'trialing', 'paid'].includes(status)) return 3;
+  if (['past_due', 'unpaid', 'incomplete'].includes(status)) return 2;
+  return 1;
+}
+
+function latestPerSubscription(
+  remote: HandyPaySubscription[],
+): HandyPaySubscription[] {
+  const best = new Map<string, HandyPaySubscription>();
+  const ends = (r: HandyPaySubscription) => r.currentPeriodEnd?.getTime() ?? 0;
+  for (const r of remote) {
+    const ours = r.metadata.subscription_id;
+    if (!ours || r.metadata.kind !== 'supplier_subscription') continue;
+    const current = best.get(ours);
+    if (
+      !current ||
+      liveness(r.status) > liveness(current.status) ||
+      (liveness(r.status) === liveness(current.status) &&
+        ends(r) > ends(current))
+    ) {
+      best.set(ours, r);
+    }
+  }
+  return [...best.values()];
+}
 
 /**
  * Supplier statements (monthly service fee + commission) are collected into
@@ -23,7 +51,9 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Webhooks can be missed (or not subscribed to renewal events at all), so
-   * renewals, failures and cancellations are also picked up hourly.
+   * renewals, failures and cancellations are also picked up every 5 minutes:
+   * an unpaid supplier's items are hidden, and a paid one's restored, with no
+   * grace period. (HandyPay allows 1,000 requests an hour.)
    */
   onModuleInit() {
     const run = () => {
@@ -32,9 +62,9 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
       );
     };
     // Once shortly after each restart (so frequent deploys don't keep
-    // pushing the check back), then hourly.
+    // pushing the check back), then every 5 minutes.
     setTimeout(run, 20_000).unref();
-    this.timer = setInterval(run, 60 * 60 * 1000);
+    this.timer = setInterval(run, 5 * 60 * 1000);
     this.timer.unref();
   }
 
@@ -160,7 +190,7 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
   // ---------- Recurring subscription fee ----------
 
   /** Version of the wording below; bump it when the wording changes. */
-  static readonly CONSENT_VERSION = 'recurring-v1';
+  static readonly CONSENT_VERSION = 'recurring-v2';
 
   static consentText(plan: {
     name: string;
@@ -176,6 +206,7 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
     return (
       `I authorise Which Part? to charge my card ${plan.currency} ${amount} today and then every ${every} for the ${plan.name} plan, automatically, until I cancel. ` +
       `I can cancel at any time from the Subscription page; cancelling stops future charges and my plan stays active until the end of the period I have already paid for. ` +
+      `If a payment fails or is not made, my items are hidden from buyers immediately, with no grace period, until payment is made. ` +
       `The sales commission is billed separately on my monthly statement, and I have read the Seller Agreement.`
     );
   }
@@ -207,6 +238,25 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
         "This plan can't be paid online. Please contact support.",
       );
     }
+    // A subscription whose payment failed is still trying the card. End it
+    // before starting another, so the supplier can never be charged by both.
+    if (sub.handypaySubscriptionId && sub.status === 'PAST_DUE') {
+      if (
+        !(await this.handyPay.cancelSubscription(
+          key,
+          sub.handypaySubscriptionId,
+          { atPeriodEnd: false },
+        ))
+      ) {
+        throw new BadRequestException(
+          "Couldn't close your previous payment. Please try again in a moment.",
+        );
+      }
+      await this.prisma.subscription.update({
+        where: { id: sub.id },
+        data: { handypaySubscriptionId: null },
+      });
+    }
     const web = process.env.WEB_APP_ORIGIN ?? 'http://localhost:3000';
     const session = await this.handyPay.createSubscriptionCheckout(key, {
       amount: Number(sub.plan.price),
@@ -231,6 +281,10 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
       where: { id: sub.id },
       data: {
         checkoutReference: session.sessionId,
+        // Any earlier subscription is over; the page shows "confirming" until
+        // this one appears.
+        handypaySubscriptionId: null,
+        cancelledAt: null,
         consentAt: new Date(),
         consentVersion: PlatformBillingService.CONSENT_VERSION,
         consentText: PlatformBillingService.consentText(sub.plan),
@@ -250,26 +304,27 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
     const key = this.apiKey;
     if (!key) return;
     const remote = await this.handyPay.listSubscriptions(key);
-    // One whose paid period has run out but is no longer listed (failed or
-    // cancelled) is looked up directly, so it doesn't stay "active" forever.
+    // One we think is paying (or owing) that isn't listed is looked up
+    // directly, so a failure, cancellation or recovery is never missed.
     const listed = new Set(remote.map((r) => r.id));
-    const overdue = await this.prisma.subscription.findMany({
+    const known = await this.prisma.subscription.findMany({
       where: {
-        status: 'ACTIVE',
+        status: { in: ['ACTIVE', 'PAST_DUE'] },
         handypaySubscriptionId: { not: null },
-        currentPeriodEnd: { lt: new Date() },
       },
       select: { handypaySubscriptionId: true },
     });
-    for (const o of overdue) {
-      const id = o.handypaySubscriptionId;
+    for (const k of known) {
+      const id = k.handypaySubscriptionId;
       if (!id || listed.has(id)) continue;
       const one = await this.handyPay.getSubscriptionById(key, id);
       if (one) remote.push(one);
     }
-    for (const r of remote) {
+    // A supplier who paid again after a failure or cancellation has more than
+    // one HandyPay subscription for the same record of ours: only the live one
+    // counts, or the dead one would hide a paid-up supplier.
+    for (const r of latestPerSubscription(remote)) {
       const ours = r.metadata.subscription_id;
-      if (!ours || r.metadata.kind !== 'supplier_subscription') continue;
       const sub = await this.prisma.subscription.findUnique({
         where: { id: ours },
       });
@@ -282,6 +337,9 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
         );
         continue;
       }
+      // An ended subscription we've already let go of must not re-attach while
+      // its replacement is still being confirmed.
+      if (!sub.handypaySubscriptionId && liveness(r.status) === 1) continue;
       this.logger.log(
         `HandyPay subscription ${r.id}: status=${r.status} cancelAtPeriodEnd=${String(r.cancelAtPeriodEnd)} periodEnd=${r.currentPeriodEnd?.toISOString() ?? 'n/a'} keys=${Object.keys(r.raw).join(',')}`,
       );
@@ -290,8 +348,9 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
       if (['active', 'trialing', 'paid'].includes(r.status)) {
         data.status = 'ACTIVE';
         data.gracePeriodEndsAt = null;
-        if (r.cancelAtPeriodEnd && !sub.cancelledAt)
-          data.cancelledAt = new Date();
+        // Follows HandyPay, so paying again clears an earlier cancellation.
+        if (!r.cancelAtPeriodEnd) data.cancelledAt = null;
+        else if (!sub.cancelledAt) data.cancelledAt = new Date();
       } else if (['past_due', 'unpaid', 'incomplete'].includes(r.status)) {
         data.status = 'PAST_DUE';
       } else if (['canceled', 'cancelled', 'ended'].includes(r.status)) {
@@ -304,7 +363,11 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Stops auto-renewal at the end of the paid period. */
+  /**
+   * Stops auto-renewal at the end of the paid period. After a failed payment
+   * there is no paid period left, so it ends at once and the card isn't tried
+   * again.
+   */
   async cancelSubscription(supplierId: string): Promise<void> {
     const key = this.apiKey;
     const sub = await this.prisma.subscription.findFirst({
@@ -314,10 +377,15 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
     if (!sub?.handypaySubscriptionId) {
       throw new BadRequestException('There is no automatic payment to cancel.');
     }
-    if (sub.cancelledAt) return;
+    const owing = sub.status === 'PAST_DUE';
+    if (sub.cancelledAt && !owing) return;
     if (
       !key ||
-      !(await this.handyPay.cancelSubscription(key, sub.handypaySubscriptionId))
+      !(await this.handyPay.cancelSubscription(
+        key,
+        sub.handypaySubscriptionId,
+        { atPeriodEnd: !owing },
+      ))
     ) {
       throw new BadRequestException(
         "Couldn't cancel just now. Please try again in a moment.",
@@ -325,7 +393,10 @@ export class PlatformBillingService implements OnModuleInit, OnModuleDestroy {
     }
     await this.prisma.subscription.update({
       where: { id: sub.id },
-      data: { cancelledAt: new Date() },
+      data: {
+        cancelledAt: new Date(),
+        ...(owing ? { status: 'CANCELLED' as const } : {}),
+      },
     });
   }
 }

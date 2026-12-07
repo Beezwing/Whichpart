@@ -146,7 +146,11 @@ export default function SubscriptionPage() {
   }
 
   async function cancelAutoPay() {
-    if (!window.confirm("Stop automatic payments? Your plan stays active until the end of the period you've paid for.")) return;
+    const message =
+      subscription?.status === "PAST_DUE"
+        ? "Stop automatic payments? Your card won't be tried again, and your items stay hidden until you subscribe again."
+        : "Stop automatic payments? Your plan stays active until the end of the period you've paid for.";
+    if (!window.confirm(message)) return;
     setCancelling(true);
     setError(null);
     try {
@@ -255,12 +259,20 @@ export default function SubscriptionPage() {
               ? "Start your paid plan"
               : subscription.status === "PAST_DUE"
                 ? "Your last payment didn't go through"
-                : "Your free trial has ended — subscribe to keep selling"}
+                : subscription.status === "CANCELLED"
+                  ? "Your plan has ended"
+                  : "Your free trial has ended"}
           </p>
+          {subscription.status !== "TRIAL" && (
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Your items are hidden from buyers. They show again as soon as your payment is confirmed.
+            </p>
+          )}
           {subscription.status === "TRIAL" && subscription.trialEndsAt && (
             <p className="mt-1 text-sm text-[var(--muted)]">
               Your free trial runs until {new Date(subscription.trialEndsAt).toLocaleDateString()}. You can subscribe now
-              or any time before then — you&apos;re charged when you subscribe.
+              or any time before then — you&apos;re charged when you subscribe. If you haven&apos;t paid when the trial
+              ends, your items are hidden from buyers.
             </p>
           )}
           {consentText && (
@@ -274,12 +286,17 @@ export default function SubscriptionPage() {
               <span>{consentText}</span>
             </label>
           )}
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap gap-2">
             <Button disabled={!agreed || subscribing || !consentText} onClick={() => void subscribe()}>
               {subscribing
                 ? "Opening HandyPay…"
                 : `Subscribe — pay ${subscription.plan.currency} ${subscription.plan.price}`}
             </Button>
+            {subscription.status === "PAST_DUE" && subscription.handypaySubscriptionId && (
+              <Button variant="secondary" disabled={cancelling} onClick={() => void cancelAutoPay()}>
+                {cancelling ? "Cancelling…" : "Cancel automatic payments"}
+              </Button>
+            )}
           </div>
         </Card>
       ) : null}

@@ -57,8 +57,9 @@ export default function SellerAgreementPage() {
           you cancel; your card details are held by HandyPay, never by us. You can cancel automatic payments at any
           time from the Subscription page: no further charges are taken, and your plan stays active until the end of
           the period you have already paid for. Fees already paid are not refunded for a partly used period unless the
-          law requires it. If a renewal payment fails, your plan is marked past due and we may limit your ability to sell
-          until it is paid. Separately, a {brand.shortName} commission on each sale is billed on a monthly statement,
+          law requires it. If a renewal payment fails, your free trial ends without a payment, or a cancelled plan runs
+          out, your items are hidden from buyers immediately, with no grace period, and stay hidden until payment is
+          made. Separately, a {brand.shortName} commission on each sale is billed on a monthly statement,
           which you pay online. We will tell you before changing a fee, and a change applies from your next billing
           period.
         </p>
